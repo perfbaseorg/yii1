@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Perfbase\Yii1\Lifecycle;
 
 use Perfbase\SDK\Utils\EnvironmentUtils;
+use Perfbase\SDK\Utils\UrlSanitizer;
 use Perfbase\Yii1\PerfbaseComponent;
 use Perfbase\Yii1\Profiling\AbstractProfiler;
 use Perfbase\Yii1\Support\FilterMatcher;
@@ -62,19 +63,32 @@ class HttpRequestLifecycle extends AbstractProfiler
             'source' => 'http',
             'action' => sprintf('%s %s', $this->requestMethod($request), $route),
             'http_method' => $this->requestMethod($request),
-            'http_url' => $this->requestHost($request) . $path,
+            'http_url' => $this->requestUrl($request, $path),
             'user_ip' => (string) (EnvironmentUtils::getUserIp() ?? ''),
             'user_agent' => (string) (EnvironmentUtils::getUserUserAgent() ?? ''),
         ]);
+    }
 
-        if ($this->app->hasComponent('user')) {
-            $user = $this->app->getComponent('user');
-            if (is_object($user) && method_exists($user, 'getIsGuest') && !$user->getIsGuest() && method_exists($user, 'getId')) {
-                $identifier = $user->getId();
-                if ($identifier !== null && $identifier !== '') {
-                    $this->setAttribute('user_id', (string) $identifier);
-                }
-            }
+    /**
+     * Only reads the user component when the application has already loaded
+     * it. Loading CWebUser opens the PHP session, so instantiating it here
+     * would start a session (and send a session cookie) on every profiled
+     * request, including stateless ones.
+     */
+    protected function collectFinalAttributes(): void
+    {
+        $user = $this->app->getComponent('user', false);
+        if (!is_object($user) || !method_exists($user, 'getIsGuest') || !method_exists($user, 'getId')) {
+            return;
+        }
+
+        if ($user->getIsGuest()) {
+            return;
+        }
+
+        $identifier = $user->getId();
+        if (is_scalar($identifier) && $identifier !== '') {
+            $this->setAttribute('user_id', (string) $identifier);
         }
     }
 
@@ -177,8 +191,24 @@ class HttpRequestLifecycle extends AbstractProfiler
         return $this->normalizeHttpPath((string) $request->getPathInfo());
     }
 
-    private function requestHost(\CHttpRequest $request): string
+    /**
+     * Full request URL. The query string is kept because it often identifies
+     * the operation (`?r=site/page`); credential-looking parameter values are
+     * redacted by the SDK.
+     */
+    private function requestUrl(\CHttpRequest $request, string $path): string
     {
-        return (string) $request->getHostInfo();
+        $url = (string) $request->getHostInfo() . $path;
+
+        $query = parse_url((string) $request->getRequestUri(), PHP_URL_QUERY);
+        if (!is_string($query) || $query === '') {
+            $query = (string) $request->getQueryString();
+        }
+
+        if ($query !== '') {
+            $url .= '?' . $query;
+        }
+
+        return UrlSanitizer::sanitize($url);
     }
 }

@@ -5,36 +5,64 @@ declare(strict_types=1);
 namespace Perfbase\Yii1;
 
 use Perfbase\SDK\FeatureFlags;
+use Perfbase\Yii1\Support\ConfigNormalizer;
 use Perfbase\Yii1\Support\PerfbaseClientProvider;
 use Perfbase\Yii1\Support\PerfbaseErrorHandler;
 
 class PerfbaseComponent extends \CApplicationComponent
 {
-    public bool $enabled = false;
-    public bool $debug = false;
-    public bool $log_errors = true;
-    public string $api_key = '';
-    public string $api_url = 'https://ingress.perfbase.cloud';
+    public const DEFAULT_API_URL = 'https://ingress.perfbase.cloud';
+
+    /**
+     * Long-running / interactive console commands. Profiling them would keep a
+     * single trace open for the life of the process.
+     */
+    public const DEFAULT_CONSOLE_EXCLUDES = ['shell'];
+
+    // Config properties are intentionally untyped: Yii assigns component config
+    // verbatim, so values read from environment variables arrive as strings (or
+    // null / false), which would be a TypeError on a typed property. They are
+    // normalised in getConfig().
+
+    /** @var bool|int|string|null */
+    public $enabled = false;
+    /** @var bool|int|string|null */
+    public $debug = false;
+    /** @var bool|int|string|null */
+    public $log_errors = true;
+    /** @var string|null */
+    public $api_key = '';
+    /** @var string|null */
+    public $api_url = self::DEFAULT_API_URL;
     /** @var float|int|string */
     public $sample_rate = 0.1;
     /** @var array<int, int|string>|null */
-    public ?array $profile_http_status_codes = null;
-    public int $timeout = 10;
-    public ?string $proxy = null;
-    public int $flags = FeatureFlags::DefaultFlags;
-    public string $app_version = '';
+    public $profile_http_status_codes = null;
+    /** @var int|string|null */
+    public $timeout = 10;
+    /** @var string|null */
+    public $proxy = null;
+    /** @var int|string|null */
+    public $flags = FeatureFlags::DefaultFlags;
+    /** @var int|string|null */
+    public $app_version = '';
 
-    /** @var array<string, array<int, string>> */
-    public array $include = [
+    /** @var array<string, mixed>|null */
+    public $include = [
         'http' => ['*'],
         'console' => ['*'],
         'cron' => [],
     ];
 
-    /** @var array<string, array<int, string>> */
-    public array $exclude = [
+    /**
+     * When a context key is missing, its defaults apply, so overriding only
+     * `exclude.http` keeps the long-running console commands excluded.
+     *
+     * @var array<string, mixed>|null
+     */
+    public $exclude = [
         'http' => [],
-        'console' => [],
+        'console' => self::DEFAULT_CONSOLE_EXCLUDES,
         'cron' => [],
     ];
 
@@ -92,27 +120,30 @@ class PerfbaseComponent extends \CApplicationComponent
             ? [...range(200, 299), ...range(500, 599)]
             : $this->normalizeStatusCodes($this->profile_http_status_codes);
 
+        $include = is_array($this->include) ? $this->include : [];
+        $exclude = is_array($this->exclude) ? $this->exclude : [];
+
         return [
-            'enabled' => $this->enabled,
-            'debug' => $this->debug,
-            'log_errors' => $this->log_errors,
-            'api_key' => $this->api_key,
-            'api_url' => $this->api_url,
+            'enabled' => ConfigNormalizer::bool($this->enabled, false),
+            'debug' => ConfigNormalizer::bool($this->debug, false),
+            'log_errors' => ConfigNormalizer::bool($this->log_errors, true),
+            'api_key' => ConfigNormalizer::string($this->api_key),
+            'api_url' => ConfigNormalizer::string($this->api_url, self::DEFAULT_API_URL),
             'sample_rate' => $this->sample_rate,
             'profile_http_status_codes' => $profileHttpStatusCodes,
-            'timeout' => $this->timeout,
-            'proxy' => $this->proxy,
-            'flags' => $this->flags,
-            'app_version' => $this->app_version,
+            'timeout' => ConfigNormalizer::int($this->timeout, 10),
+            'proxy' => ConfigNormalizer::stringOrNull($this->proxy),
+            'flags' => ConfigNormalizer::int($this->flags, FeatureFlags::DefaultFlags),
+            'app_version' => ConfigNormalizer::string($this->app_version),
             'include' => [
-                'http' => $this->normalizeFilters($this->include['http'] ?? ['*']),
-                'console' => $this->normalizeFilters($this->include['console'] ?? ['*']),
-                'cron' => $this->normalizeFilters($this->include['cron'] ?? []),
+                'http' => $this->normalizeFilters($include['http'] ?? ['*']),
+                'console' => $this->normalizeFilters($include['console'] ?? ['*']),
+                'cron' => $this->normalizeFilters($include['cron'] ?? []),
             ],
             'exclude' => [
-                'http' => $this->normalizeFilters($this->exclude['http'] ?? []),
-                'console' => $this->normalizeFilters($this->exclude['console'] ?? []),
-                'cron' => $this->normalizeFilters($this->exclude['cron'] ?? []),
+                'http' => $this->normalizeFilters($exclude['http'] ?? []),
+                'console' => $this->normalizeFilters($exclude['console'] ?? self::DEFAULT_CONSOLE_EXCLUDES),
+                'cron' => $this->normalizeFilters($exclude['cron'] ?? []),
             ],
         ];
     }
@@ -124,7 +155,10 @@ class PerfbaseComponent extends \CApplicationComponent
 
     protected function createErrorHandler(): PerfbaseErrorHandler
     {
-        return new PerfbaseErrorHandler($this->debug, $this->log_errors);
+        return new PerfbaseErrorHandler(
+            ConfigNormalizer::bool($this->debug, false),
+            ConfigNormalizer::bool($this->log_errors, true)
+        );
     }
 
     private function getBootstrapper(): PerfbaseBootstrap
@@ -181,7 +215,7 @@ class PerfbaseComponent extends \CApplicationComponent
     {
         $config = $this->resolveRawComponentConfig($app);
         if (array_key_exists('enabled', $config)) {
-            $this->enabled = (bool) $config['enabled'];
+            $this->enabled = ConfigNormalizer::bool($config['enabled'], false);
         }
     }
 
@@ -196,7 +230,9 @@ class PerfbaseComponent extends \CApplicationComponent
     {
         $moduleReflection = new \ReflectionClass(\CModule::class);
         $property = $moduleReflection->getProperty('_componentConfig');
-        $property->setAccessible(true);
+        if (PHP_VERSION_ID < 80100) {
+            $property->setAccessible(true);
+        }
         $configs = $property->getValue($app);
 
         if (!is_array($configs)) {

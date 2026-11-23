@@ -37,10 +37,15 @@ This package is positioned as a legacy-support adapter for real Yii 1.1 applicat
 
 ## Requirements
 
-- PHP `>=7.4 <8.5`
+- PHP `>=7.4 <8.7`
 - Yii `1.1.x`
-- `perfbase/php-sdk` `^1.0`
+- `perfbase/php-sdk` `^1.9`
 - The native Perfbase PHP extension available to the target PHP runtime
+
+On PHP 8.5+, Yii 1.1.32 itself still uses casts that PHP reports as `E_DEPRECATED`
+(for example `(double)` in `CHttpRequest`), and Yii's error handler ends the request
+on any reported error. Exclude `E_DEPRECATED` from `error_reporting` in Yii 1.1 apps
+running on PHP 8.5+. This package does not raise deprecations of its own.
 
 ## Installation
 
@@ -91,7 +96,7 @@ The adapter exposes this config contract:
     ],
     'exclude' => [
         'http' => [],
-        'console' => [],
+        'console' => ['shell'],
         'cron' => [],
     ],
 ]
@@ -99,12 +104,34 @@ The adapter exposes this config contract:
 
 Config notes:
 
+- Values may be strings, as read from environment variables: `'true'` / `'false'` /
+  `'1'` / `'0'` for booleans, digit strings for `timeout` and `flags`, and empty
+  strings for "not set" (`proxy`, `api_url`, `app_version`).
+
 - `enabled` controls Perfbase profiling, not Yii component loading.
 - `include.cron` is empty by default. That means console commands profile as `source=console` unless you explicitly classify them as cron.
 - `sample_rate` must be numeric and between `0.0` and `1.0`.
 - `profile_http_status_codes` defaults to `[...range(200, 299), ...range(500, 599)]`. Add codes such as `404` if you want to keep them, or set it to `[]` to disable HTTP trace submission entirely.
 - `app_version` is application-defined.
 - `environment` is derived from `YII_ENV` when available, otherwise `production`.
+- If `exclude` is set without a `console` key, the default console excludes still apply.
+
+## Feature Flags
+
+`flags` is passed to the Perfbase extension. The default,
+`FeatureFlags::DefaultFlags`, enables everything except per-function CPU time and
+memory allocation tracking. `0` (`FeatureFlags::AllFlags`) enables every feature
+except the opt-in flags `UsePreciseClock` and `TrackCpuTime`.
+
+Available flags (combine with `|`): `UsePreciseClock`, `TrackCpuTime`,
+`TrackMemoryAllocation`, `TrackExceptions`, `TrackFileCompilation`, `TrackPdo`,
+`TrackMongodb`, `TrackElasticsearch`, `TrackCaches`, `TrackHttp`, `TrackMail`,
+`TrackFileOperations`, `TrackProc`, `TrackProcessList`, `TrackErrors`,
+`TrackMagicMethods`, `TrackOpcache`, `TrackStreams` (PHP 8.6+).
+
+```php
+'flags' => \Perfbase\SDK\FeatureFlags::DefaultFlags | \Perfbase\SDK\FeatureFlags::TrackCpuTime,
+```
 
 ## HTTP Profiling
 
@@ -123,7 +150,7 @@ Attributes include:
 - `http_status_code`
 - `user_ip`
 - `user_agent`
-- `user_id` when Yii user state is available and authenticated
+- `user_id` when the application loaded the `user` component during the request and the user is authenticated
 - `hostname`
 - `environment`
 - `app_version`
@@ -131,11 +158,29 @@ Attributes include:
 
 Behavior details:
 
-- `action` prefers a stable Yii route
-- `http_url` excludes query strings
+- `action` prefers a stable Yii route and never contains the query string
+- `http_url` is the full request URL including the query string (see below)
 - HTTP traces are only submitted when the response status code is in `profile_http_status_codes`
-- query parameters are intentionally not included in the primary action/span fields
 - response status defaults to `200` when Yii has not set a more specific status
+- the profiler never loads the `user` component itself, because loading `CWebUser` opens the PHP session
+
+## URL and Privacy Behavior
+
+`http_url` keeps the query string, because it often identifies the operation
+(`/index.php?r=site/page`), but the values of credential-looking parameters are
+replaced with `REDACTED` by the PHP SDK's `UrlSanitizer`: names such as `token`,
+`access_token`, `password`, `api_key`, `signature`, `nonce`, `PHPSESSID` and
+`email`. User info and fragments are dropped.
+
+```text
+https://example.com/ajax.php?method=example&token=secret
+```
+
+becomes:
+
+```text
+https://example.com/ajax.php?method=example&token=REDACTED
+```
 
 ## Console and Cron Profiling
 
@@ -149,7 +194,8 @@ Console behavior:
 
 - normal console commands use `source=console`
 - commands matching `include.cron` and not matching `exclude.cron` use `source=cron`
-- span names are `console.{command}` or `cron.{command}`
+- the span name is `cli` for console commands and `cron` for cron commands; the command (`command/action`) is in the `action` attribute. Earlier releases named this span `artisan`.
+- the interactive `shell` command is excluded by default, because it would keep one trace open for the whole session; Yii 1.1 has no built-in queue worker, so add any long-running worker or daemon commands of your own to `exclude.console`
 - exit code handling is best-effort and intentionally thin:
   - `0` on normal completion
   - `1` on uncaught exception or error paths
@@ -181,7 +227,7 @@ Examples:
 ],
 'exclude' => [
     'http' => ['debug/*'],
-    'console' => ['help'],
+    'console' => ['shell', 'help'],
     'cron' => ['schedule/test'],
 ],
 ```
@@ -192,7 +238,7 @@ The adapter is designed to fail open:
 
 - if SDK construction fails, profiling becomes a no-op
 - if the extension is unavailable, profiling becomes a no-op
-- if submission fails, the application continues
+- if submission fails, or the SDK throws while submitting, the application continues
 
 Error mode behavior:
 
@@ -203,10 +249,10 @@ Error mode behavior:
 
 The package stays intentionally thin:
 
-- [`PerfbaseComponent.php`](/Users/ben/Projects/Perfbase/environment/projects/lib-yii1/src/PerfbaseComponent.php) owns config and lazy service creation
-- [`PerfbaseBootstrap.php`](/Users/ben/Projects/Perfbase/environment/projects/lib-yii1/src/PerfbaseBootstrap.php) wires Yii application events
-- lifecycle classes under [`src/Lifecycle`](/Users/ben/Projects/Perfbase/environment/projects/lib-yii1/src/Lifecycle) set context-specific attributes
-- [`PerfbaseClientProvider.php`](/Users/ben/Projects/Perfbase/environment/projects/lib-yii1/src/Support/PerfbaseClientProvider.php) lazily builds the SDK client
+- [`PerfbaseComponent.php`](src/PerfbaseComponent.php) owns config and lazy service creation
+- [`PerfbaseBootstrap.php`](src/PerfbaseBootstrap.php) wires Yii application events
+- lifecycle classes under [`src/Lifecycle`](src/Lifecycle) set context-specific attributes
+- [`PerfbaseClientProvider.php`](src/Support/PerfbaseClientProvider.php) lazily builds the SDK client
 
 The adapter does not implement a separate transport or persistence layer.
 

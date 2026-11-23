@@ -13,7 +13,7 @@ class SpanNaming
 
     public static function forConsole(string $command): string
     {
-        return 'artisan';
+        return 'cli';
     }
 
     public static function forCron(string $command): string

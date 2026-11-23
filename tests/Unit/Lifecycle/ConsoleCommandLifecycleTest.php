@@ -33,7 +33,7 @@ class ConsoleCommandLifecycleTest extends TestCase
         $lifecycle->setException(new \RuntimeException('failed'));
         $lifecycle->stopProfiling();
 
-        self::assertSame(['artisan'], $client->startedSpans);
+        self::assertSame(['cli'], $client->startedSpans);
         self::assertSame('console', $client->attributes['source']);
         self::assertSame('cache/flush', $client->attributes['action']);
         self::assertSame('2', $client->attributes['exit_code']);
@@ -79,7 +79,7 @@ class ConsoleCommandLifecycleTest extends TestCase
         $lifecycle->startProfiling();
         $lifecycle->stopProfiling();
 
-        self::assertSame(['artisan'], $client->startedSpans);
+        self::assertSame(['cli'], $client->startedSpans);
         self::assertSame('unknown', $client->attributes['action']);
     }
 
@@ -115,7 +115,9 @@ class ConsoleCommandLifecycleTest extends TestCase
     private function invokePrivate(object $object, string $method, array $arguments = [])
     {
         $reflection = new \ReflectionMethod($object, $method);
-        $reflection->setAccessible(true);
+        if (PHP_VERSION_ID < 80100) {
+            $reflection->setAccessible(true);
+        }
 
         return $reflection->invokeArgs($object, $arguments);
     }

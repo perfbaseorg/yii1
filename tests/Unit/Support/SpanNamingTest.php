@@ -16,7 +16,7 @@ class SpanNamingTest extends TestCase
 
     public function test_console_span_name_is_stable(): void
     {
-        self::assertSame('artisan', SpanNaming::forConsole('cache/flush'));
+        self::assertSame('cli', SpanNaming::forConsole('cache/flush'));
     }
 
     public function test_cron_span_name_is_stable(): void
@@ -26,6 +26,6 @@ class SpanNamingTest extends TestCase
 
     public function test_console_unknown_fallback(): void
     {
-        self::assertSame('artisan', SpanNaming::forConsole('/'));
+        self::assertSame('cli', SpanNaming::forConsole('/'));
     }
 }

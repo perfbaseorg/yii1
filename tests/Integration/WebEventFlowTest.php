@@ -11,6 +11,7 @@ use Perfbase\Yii1\Tests\Fixtures\TestPerfbaseComponent;
 use Perfbase\Yii1\Tests\Fixtures\TestUrlManager;
 use Perfbase\Yii1\Tests\Fixtures\TestWebUser;
 use Perfbase\Yii1\Tests\Fixtures\YiiState;
+use Perfbase\SDK\Exception\PerfbaseException;
 use PHPUnit\Framework\TestCase;
 
 class WebEventFlowTest extends TestCase
@@ -95,6 +96,20 @@ class WebEventFlowTest extends TestCase
 
         self::assertSame([], $client->startedSpans);
         self::assertSame(0, $client->submitCalls);
+    }
+
+    public function test_submit_exception_does_not_escape_the_request(): void
+    {
+        $client = new RecordingPerfbaseClient();
+        $client->submitException = new PerfbaseException('extension returned no data');
+        TestPerfbaseClientProvider::$client = $client;
+        $app = $this->createApplication(['log_errors' => false]);
+
+        $app->onBeginRequest(new \CEvent($app));
+        $app->onEndRequest(new \CEvent($app));
+
+        self::assertSame(1, $client->submitCalls);
+        self::assertSame(['http'], $client->stoppedSpans);
     }
 
     /**

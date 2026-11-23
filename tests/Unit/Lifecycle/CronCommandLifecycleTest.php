@@ -116,7 +116,9 @@ class CronCommandLifecycleTest extends TestCase
     private function invokePrivate(object $object, string $method, array $arguments = [])
     {
         $reflection = new \ReflectionMethod($object, $method);
-        $reflection->setAccessible(true);
+        if (PHP_VERSION_ID < 80100) {
+            $reflection->setAccessible(true);
+        }
 
         return $reflection->invokeArgs($object, $arguments);
     }

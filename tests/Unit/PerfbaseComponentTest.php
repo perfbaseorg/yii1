@@ -9,6 +9,8 @@ use Perfbase\Yii1\Support\PerfbaseClientProvider;
 use Perfbase\Yii1\Support\PerfbaseErrorHandler;
 use Perfbase\Yii1\Tests\Fixtures\TestPerfbaseComponent;
 use Perfbase\Yii1\Tests\Fixtures\YiiState;
+use Perfbase\SDK\Config;
+use Perfbase\Yii1\Tests\Fixtures\RecordingPerfbaseClient;
 use PHPUnit\Framework\TestCase;
 
 class PerfbaseComponentTest extends TestCase
@@ -111,6 +113,118 @@ class PerfbaseComponentTest extends TestCase
         self::assertSame([], $result);
     }
 
+    public function test_string_config_values_from_environment_are_accepted_and_normalised(): void
+    {
+        $app = new \CWebApplication([
+            'basePath' => dirname(__DIR__, 2),
+            'components' => [
+                'perfbase' => [
+                    'class' => TestPerfbaseComponent::class,
+                    'enabled' => 'true',
+                    'debug' => 'false',
+                    'log_errors' => '0',
+                    'api_key' => 'test-key',
+                    'api_url' => '',
+                    'sample_rate' => '1.0',
+                    'timeout' => '',
+                    'flags' => '12',
+                    'proxy' => '',
+                    'app_version' => null,
+                ],
+            ],
+        ]);
+
+        /** @var PerfbaseComponent $component */
+        $component = $app->getComponent('perfbase');
+        $config = $component->getConfig();
+
+        self::assertTrue($config['enabled']);
+        self::assertFalse($config['debug']);
+        self::assertFalse($config['log_errors']);
+        self::assertSame('https://ingress.perfbase.cloud', $config['api_url']);
+        self::assertSame(10, $config['timeout']);
+        self::assertSame(12, $config['flags']);
+        self::assertNull($config['proxy']);
+        self::assertSame('', $config['app_version']);
+
+        $sdkConfig = null;
+        $provider = new PerfbaseClientProvider(
+            $config,
+            new PerfbaseErrorHandler(true, false),
+            static function (Config $config) use (&$sdkConfig): RecordingPerfbaseClient {
+                $sdkConfig = $config;
+
+                return new RecordingPerfbaseClient();
+            }
+        );
+
+        self::assertInstanceOf(RecordingPerfbaseClient::class, $provider->getClient());
+        self::assertInstanceOf(Config::class, $sdkConfig);
+        self::assertSame(12, $sdkConfig->getFlags());
+        self::assertSame(10, $sdkConfig->getTimeout());
+    }
+
+    public function test_enabled_false_string_disables_profiling(): void
+    {
+        $app = new \CWebApplication([
+            'basePath' => dirname(__DIR__, 2),
+            'preload' => ['perfbase'],
+            'components' => [
+                'perfbase' => [
+                    'class' => TestPerfbaseComponent::class,
+                    'enabled' => 'false',
+                    'api_key' => 'test-key',
+                ],
+            ],
+        ]);
+
+        /** @var PerfbaseComponent $component */
+        $component = $app->getComponent('perfbase');
+
+        self::assertFalse($component->getConfig()['enabled']);
+    }
+
+    public function test_raw_component_config_resolution_raises_no_deprecations(): void
+    {
+        $app = new \CWebApplication([
+            'basePath' => dirname(__DIR__, 2),
+            'components' => [
+                'perfbase' => ['class' => TestPerfbaseComponent::class, 'enabled' => true],
+            ],
+        ]);
+        $component = new PerfbaseComponent();
+        $raised = [];
+
+        set_error_handler(static function (int $severity, string $message) use (&$raised): bool {
+            $raised[] = $message;
+
+            return true;
+        });
+
+        try {
+            $result = $this->invokePrivate($component, 'resolveRawComponentConfig', [$app]);
+        } finally {
+            restore_error_handler();
+        }
+
+        self::assertSame([], $raised);
+        self::assertIsArray($result);
+        self::assertTrue($result['enabled']);
+    }
+
+    public function test_console_excludes_default_to_long_running_commands(): void
+    {
+        $defaults = (new PerfbaseComponent())->getConfig();
+
+        $component = new PerfbaseComponent();
+        $component->exclude = ['http' => ['/health']];
+        $partial = $component->getConfig();
+
+        self::assertSame(['shell'], $defaults['exclude']['console']);
+        self::assertSame(['shell'], $partial['exclude']['console']);
+        self::assertSame(['/health'], $partial['exclude']['http']);
+    }
+
     /**
      * @param array<int, mixed> $arguments
      * @return mixed
@@ -118,7 +232,9 @@ class PerfbaseComponentTest extends TestCase
     private function invokePrivate(object $object, string $method, array $arguments = [])
     {
         $reflection = new \ReflectionMethod($object, $method);
-        $reflection->setAccessible(true);
+        if (PHP_VERSION_ID < 80100) {
+            $reflection->setAccessible(true);
+        }
 
         return $reflection->invokeArgs($object, $arguments);
     }

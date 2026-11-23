@@ -67,7 +67,7 @@ class PerfbaseBootstrapTest extends TestCase
         $app->onError(new \CErrorEvent($app, (string) E_WARNING, 'console failed', __FILE__, __LINE__));
         $app->onEndRequest(new \CEvent($app));
 
-        self::assertSame(['artisan'], $client->startedSpans);
+        self::assertSame(['cli'], $client->startedSpans);
         self::assertSame('console failed', $client->attributes['exception']);
         self::assertSame('1', $client->attributes['exit_code']);
     }
@@ -172,7 +172,9 @@ class PerfbaseBootstrapTest extends TestCase
     {
         $bootstrap = new \Perfbase\Yii1\PerfbaseBootstrap($this->makeComponent());
         $reflection = new \ReflectionProperty($bootstrap, 'httpStatusCode');
-        $reflection->setAccessible(true);
+        if (PHP_VERSION_ID < 80100) {
+            $reflection->setAccessible(true);
+        }
         $reflection->setValue($bootstrap, 418);
 
         $result = $this->invokePrivate($bootstrap, 'resolveHttpStatusCode');
@@ -296,7 +298,9 @@ class PerfbaseBootstrapTest extends TestCase
     private function invokePrivate(object $object, string $method, array $arguments = [])
     {
         $reflection = new \ReflectionMethod($object, $method);
-        $reflection->setAccessible(true);
+        if (PHP_VERSION_ID < 80100) {
+            $reflection->setAccessible(true);
+        }
 
         return $reflection->invokeArgs($object, $arguments);
     }

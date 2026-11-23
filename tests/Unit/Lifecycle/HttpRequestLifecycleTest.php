@@ -46,7 +46,7 @@ class HttpRequestLifecycleTest extends TestCase
         self::assertSame(['http'], $client->stoppedSpans);
         self::assertSame(1, $client->submitCalls);
         self::assertSame('GET /articles/view', $client->attributes['action']);
-        self::assertSame('https://example.com/articles/42', $client->attributes['http_url']);
+        self::assertSame('https://example.com/articles/42?token=REDACTED', $client->attributes['http_url']);
         self::assertSame('201', $client->attributes['http_status_code']);
         self::assertSame('user-123', $client->attributes['user_id']);
         self::assertSame('http', $client->attributes['source']);
@@ -175,7 +175,7 @@ class HttpRequestLifecycleTest extends TestCase
         $lifecycle->stopProfiling();
 
         self::assertSame(['http'], $client->startedSpans);
-        self::assertSame('https://example.com/server/fallback', $client->attributes['http_url']);
+        self::assertSame('https://example.com/server/fallback?token=REDACTED', $client->attributes['http_url']);
     }
 
     public function test_path_info_fallback_is_used(): void
@@ -190,6 +190,59 @@ class HttpRequestLifecycleTest extends TestCase
 
         self::assertSame(['http'], $client->startedSpans);
         self::assertSame('https://example.com/pathinfo-only', $client->attributes['http_url']);
+    }
+
+    public function test_http_url_keeps_query_string_and_redacts_credentials(): void
+    {
+        $client = new RecordingPerfbaseClient();
+        TestPerfbaseClientProvider::$client = $client;
+
+        $app = $this->createWebApplication();
+        /** @var TestHttpRequest $request */
+        $request = $app->getRequest();
+        $request->testUrl = '/ajax.php?method=example&token=secret';
+        $request->testRequestUri = '/ajax.php?method=example&token=secret';
+
+        $lifecycle = new HttpRequestLifecycle($app, '', $this->getPerfbaseComponent($app));
+        $lifecycle->startProfiling();
+        $lifecycle->stopProfiling();
+
+        self::assertSame('https://example.com/ajax.php?method=example&token=REDACTED', $client->attributes['http_url']);
+        self::assertSame('GET /ajax.php', $client->attributes['action']);
+    }
+
+    public function test_profiler_does_not_load_the_user_component(): void
+    {
+        $client = new RecordingPerfbaseClient();
+        TestPerfbaseClientProvider::$client = $client;
+
+        $app = $this->createWebApplication();
+        $lifecycle = new HttpRequestLifecycle($app, 'articles/view', $this->getPerfbaseComponent($app));
+        $lifecycle->startProfiling();
+        $lifecycle->stopProfiling();
+
+        self::assertNull($app->getComponent('user', false));
+        self::assertArrayNotHasKey('user_id', $client->attributes);
+        self::assertSame(1, $client->submitCalls);
+    }
+
+    public function test_user_id_is_read_when_the_application_loaded_the_user_during_the_request(): void
+    {
+        $client = new RecordingPerfbaseClient();
+        TestPerfbaseClientProvider::$client = $client;
+
+        $app = $this->createWebApplication();
+        $lifecycle = new HttpRequestLifecycle($app, 'articles/view', $this->getPerfbaseComponent($app));
+        $lifecycle->startProfiling();
+
+        /** @var TestWebUser $user */
+        $user = $app->getComponent('user');
+        $user->testGuest = false;
+        $user->testId = 'user-456';
+
+        $lifecycle->stopProfiling();
+
+        self::assertSame('user-456', $client->attributes['user_id']);
     }
 
     /**

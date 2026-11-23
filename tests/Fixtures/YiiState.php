@@ -10,7 +10,9 @@ final class YiiState
     {
         $reflection = new \ReflectionClass(\YiiBase::class);
         $property = $reflection->getProperty('_app');
-        $property->setAccessible(true);
+        if (PHP_VERSION_ID < 80100) {
+            $property->setAccessible(true);
+        }
         $property->setValue(null, null);
     }
 }

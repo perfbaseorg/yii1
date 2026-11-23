@@ -30,7 +30,7 @@ class ConsoleEventFlowTest extends TestCase
         $app->onBeginRequest(new \CEvent($app));
         $app->onEndRequest(new \CEvent($app));
 
-        self::assertSame(['artisan'], $client->startedSpans);
+        self::assertSame(['cli'], $client->startedSpans);
         self::assertSame('cache/flush', $client->attributes['action']);
         self::assertSame('0', $client->attributes['exit_code']);
         self::assertSame(1, $client->submitCalls);
@@ -68,6 +68,35 @@ class ConsoleEventFlowTest extends TestCase
         self::assertSame(1, $client->submitCalls);
     }
 
+    public function test_interactive_shell_command_is_excluded_by_default(): void
+    {
+        $client = new RecordingPerfbaseClient();
+        TestPerfbaseClientProvider::$client = $client;
+        $_SERVER['argv'] = ['yiic', 'shell'];
+        $app = $this->createApplication();
+
+        $app->onBeginRequest(new \CEvent($app));
+        $app->onEndRequest(new \CEvent($app));
+
+        self::assertSame([], $client->startedSpans);
+        self::assertSame(0, $client->submitCalls);
+    }
+
+    public function test_default_console_excludes_survive_partial_exclude_config(): void
+    {
+        $client = new RecordingPerfbaseClient();
+        TestPerfbaseClientProvider::$client = $client;
+        $_SERVER['argv'] = ['yiic', 'shell'];
+        $app = $this->createApplication([
+            'exclude' => ['http' => ['/health']],
+        ]);
+
+        $app->onBeginRequest(new \CEvent($app));
+        $app->onEndRequest(new \CEvent($app));
+
+        self::assertSame([], $client->startedSpans);
+    }
+
     /**
      * @param array<string, mixed> $perfbaseConfig
      */
@@ -84,7 +113,6 @@ class ConsoleEventFlowTest extends TestCase
                     'api_key' => 'test-key',
                     'app_version' => 'test-suite',
                     'include' => ['http' => ['*'], 'console' => ['*'], 'cron' => []],
-                    'exclude' => ['http' => [], 'console' => [], 'cron' => []],
                 ], $perfbaseConfig),
             ],
         ]);
