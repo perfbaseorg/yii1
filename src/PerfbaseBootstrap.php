@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Perfbase\Yii1;
 
+use Perfbase\Yii1\Buffer\TraceBuffer;
 use Perfbase\Yii1\Lifecycle\ConsoleCommandLifecycle;
 use Perfbase\Yii1\Lifecycle\CronCommandLifecycle;
 use Perfbase\Yii1\Lifecycle\HttpRequestLifecycle;
@@ -31,6 +32,10 @@ class PerfbaseBootstrap
 
         $this->bootstrapped = true;
 
+        if ($app instanceof \CConsoleApplication) {
+            $this->registerCommand($app);
+        }
+
         $app->attachEventHandler('onBeginRequest', [$this, 'handleBeginRequest']);
         $app->attachEventHandler('onEndRequest', [$this, 'handleEndRequest']);
         $app->attachEventHandler('onException', [$this, 'handleException']);
@@ -56,6 +61,9 @@ class PerfbaseBootstrap
                 $this->activeLifecycle = new HttpRequestLifecycle($app, $this->resolveWebRoute($app), $this->component);
             } elseif ($app instanceof \CConsoleApplication) {
                 $command = $this->resolveConsoleCommand();
+                if ($this->isOwnCommand($app, $command)) {
+                    return;
+                }
                 if ($this->isCronCommand($command)) {
                     $this->activeLifecycle = new CronCommandLifecycle($command, $this->component);
                 } else {
@@ -135,6 +143,7 @@ class PerfbaseBootstrap
                 }
             } finally {
                 $lifecycle->stopProfiling();
+                TraceBuffer::flushLog();
             }
         } catch (\Throwable $throwable) {
             $this->component->getErrorHandler()->handle($throwable, 'yii1_end_request');
@@ -143,6 +152,31 @@ class PerfbaseBootstrap
             $this->consoleFailure = false;
             $this->httpStatusCode = null;
         }
+    }
+
+    /**
+     * `yiic perfbase sync` and `perfbase clear`, and the alias `perfbase` for
+     * the package's folder, so that `yiic migrate` finds the migration.
+     */
+    private function registerCommand(\CConsoleApplication $app): void
+    {
+        if (\Yii::getPathOfAlias('perfbase') === false) {
+            \Yii::setPathOfAlias('perfbase', dirname(__DIR__));
+        }
+
+        if (!isset($app->commandMap['perfbase'])) {
+            $app->commandMap['perfbase'] = ['class' => PerfbaseCommand::class];
+        }
+    }
+
+    /** Sending would make a new trace each time, so no setting can include it. */
+    private function isOwnCommand(\CConsoleApplication $app, string $command): bool
+    {
+        $name = explode('/', $command)[0];
+        $mapped = $app->commandMap[$name] ?? null;
+        $class = is_array($mapped) ? ($mapped['class'] ?? null) : $mapped;
+
+        return is_string($class) && is_a($class, PerfbaseCommand::class, true);
     }
 
     private function resolveWebRoute(\CWebApplication $app): string

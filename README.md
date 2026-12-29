@@ -26,11 +26,11 @@ v1 supports:
 - HTTP request profiling
 - Console command profiling
 - Cron profiling as a classified console sub-context
+- Sending each trace at once, or in bulk through the database or files
 
 v1 does not support:
 
 - Queue workers
-- Custom buffering or retries
 - Yii-specific profiler UI or debug panels
 
 This package is positioned as a legacy-support adapter for real Yii 1.1 applications.
@@ -89,6 +89,13 @@ The adapter exposes this config contract:
     'proxy' => null,
     'flags' => \Perfbase\SDK\FeatureFlags::DefaultFlags,
     'app_version' => '',
+    'sending' => [
+        'mode' => 'sync', // sync, database or file
+        'max_megabytes' => 100,
+        'max_age_hours' => 24,
+        'database' => ['connection' => 'db', 'table' => '{{perfbase_traces}}'],
+        'file' => ['path' => null], // null: protected/runtime/perfbase
+    ],
     'include' => [
         'http' => ['*'],
         'console' => ['*'],
@@ -115,6 +122,72 @@ Config notes:
 - `app_version` is application-defined.
 - `environment` is derived from `YII_ENV` when available, otherwise `production`.
 - If `exclude` is set without a `console` key, the default console excludes still apply.
+
+## Sending
+
+| `sending.mode` | What happens | Choose it when |
+| --- | --- | --- |
+| `sync` (default) | Each trace is sent when its request or command ends | You want no setup and can spare the upload time |
+| `database` | The trace is saved as one row; `yiic perfbase sync` sends rows in bulk | Requests should wait for one database insert, not for an upload, or you have several servers |
+| `file` | The trace is saved as one file in `protected/runtime/perfbase`; `yiic perfbase sync` sends them | Requests should wait for one local file write only, and you want no database writes |
+
+```php
+'perfbase' => [
+    // ...
+    'sending' => ['mode' => getenv('PERFBASE_SENDING') ?: 'sync'],
+],
+```
+
+Settings you leave out keep their defaults. The console application needs the
+component too, preloaded and with the same `sending` settings as the web
+application, because the command and the migration run there.
+
+For `database`, create the table (the console application needs its `db`
+component):
+
+```bash
+./protected/yiic migrate --migrationPath=perfbase.migrations --migrationTable=perfbase_migration
+```
+
+The component defines the path alias `perfbase` in console applications. The
+history table of its own keeps your `yiic migrate down` to your migrations. The
+table is `{{perfbase_traces}}` (your connection's `tablePrefix` applies) on
+`sending.database.connection`, `db` unless you name another.
+
+With PostgreSQL 12 or newer, `yiic migrate` needs Yii 1.1.22 or newer: older Yii
+cannot read a table there.
+
+Then send from cron, every minute:
+
+```cron
+* * * * * php /path/to/your/app/protected/yiic.php perfbase sync > /dev/null 2>&1
+```
+
+Use whatever file your application starts `yiic` with.
+
+- `yiic perfbase sync --dryRun` shows how much is waiting, and where.
+- `yiic perfbase clear` deletes what is waiting. It asks first; `--force` does not, and without an answer nothing is deleted.
+- With `file`, only the owner can read the folder, so run cron as the same user as your app. Each server has its own folder and needs its own cron entry.
+- With `file`, the web and console applications must use the same folder. That is so when they share `basePath` and `runtimePath`; otherwise set `sending.file.path` (a path or a path alias) in both.
+- The folder must not be served by your web server. `protected/` should not be in any case; the package also writes a `.htaccess` there for Apache.
+- With `database`, a connection of its own (a second `CDbConnection` component) keeps traces out of your app's transactions. In a transaction of your app's, a trace is committed or rolled back with it.
+- `sync` never touches the database, the cache or the file system.
+
+### Limits
+
+- Buffer full (100 MB): new traces are dropped, with at most one log line per hour. The size is kept in your `cache` component for 10 seconds, so it can run slightly over.
+- Trace older than 24 hours: deleted unsent, and the number is logged.
+- Ingest unreachable, key refused or monthly limit reached: everything waits for the next run, and `perfbase sync` exits with 1.
+- A trace the ingest will never accept (too large or malformed): deleted and logged.
+- One upload may take 60 seconds; `timeout` only limits how long connecting may take.
+- A run sends at most 100 traces or 16 MB per request and stops after 50 seconds. Two runs at once do not send a trace twice.
+- A run that is killed loses nothing; its traces are free again after 2 minutes. A trace the ingest had already accepted may then be sent twice.
+- A trace that cannot be saved is dropped and logged; your request is not affected.
+
+Messages of this part are logged with the category `perfbase`, level `warning`.
+If a statement fails, Yii itself also logs it (category `system.db.CDbCommand`),
+with placeholders in place of the trace; the package switches
+`enableParamLogging` off while it stores.
 
 ## Feature Flags
 
@@ -256,7 +329,7 @@ The package stays intentionally thin:
 - lifecycle classes under [`src/Lifecycle`](src/Lifecycle) set context-specific attributes
 - [`PerfbaseClientProvider.php`](src/Support/PerfbaseClientProvider.php) lazily builds the SDK client
 
-The adapter does not implement a separate transport or persistence layer.
+Single traces are sent by the SDK; [`src/Buffer`](src/Buffer) keeps traces and sends them in bulk.
 
 ## Development
 

@@ -3,6 +3,7 @@ parameters:
     paths:
         - src
         - tests
+        - migrations
     scanDirectories:
         - vendor/yiisoft/yii/framework
     parallel:

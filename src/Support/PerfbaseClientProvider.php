@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Perfbase\Yii1\Support;
 
 use Perfbase\SDK\Config;
+use Perfbase\SDK\Extension\ExtensionInterface;
+use Perfbase\SDK\Extension\PerfbaseExtension;
 use Perfbase\SDK\FeatureFlags;
 use Perfbase\SDK\Perfbase;
 
@@ -19,6 +21,7 @@ class PerfbaseClientProvider
     private $clientFactory;
 
     private ?Perfbase $client = null;
+    private ?ExtensionInterface $extension = null;
     private bool $initialized = false;
 
     /**
@@ -43,13 +46,7 @@ class PerfbaseClientProvider
         $this->initialized = true;
 
         try {
-            $sdkConfig = Config::fromArray([
-                'api_key' => ConfigNormalizer::string($this->config['api_key'] ?? null),
-                'api_url' => ConfigNormalizer::string($this->config['api_url'] ?? null, 'https://ingress.perfbase.cloud'),
-                'flags' => ConfigNormalizer::int($this->config['flags'] ?? null, FeatureFlags::DefaultFlags),
-                'timeout' => ConfigNormalizer::int($this->config['timeout'] ?? null, 10),
-                'proxy' => ConfigNormalizer::stringOrNull($this->config['proxy'] ?? null),
-            ]);
+            $sdkConfig = $this->createSdkConfig();
 
             $factory = $this->clientFactory;
             $client = $factory($sdkConfig);
@@ -65,5 +62,27 @@ class PerfbaseClientProvider
         }
 
         return $this->client;
+    }
+
+    /**
+     * The extension, for what the client does not pass on: versions and flags.
+     */
+    public function getExtension(): ExtensionInterface
+    {
+        return $this->extension ?? ($this->extension = new PerfbaseExtension());
+    }
+
+    /**
+     * @throws \Perfbase\SDK\Exception\PerfbaseInvalidConfigException
+     */
+    public function createSdkConfig(): Config
+    {
+        return Config::fromArray([
+            'api_key' => ConfigNormalizer::string($this->config['api_key'] ?? null),
+            'api_url' => ConfigNormalizer::string($this->config['api_url'] ?? null, 'https://ingress.perfbase.cloud'),
+            'flags' => ConfigNormalizer::int($this->config['flags'] ?? null, FeatureFlags::DefaultFlags),
+            'timeout' => ConfigNormalizer::int($this->config['timeout'] ?? null, 10),
+            'proxy' => ConfigNormalizer::stringOrNull($this->config['proxy'] ?? null),
+        ]);
     }
 }
