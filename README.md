@@ -39,7 +39,7 @@ This package is positioned as a legacy-support adapter for real Yii 1.1 applicat
 
 - PHP `>=7.4 <8.7`
 - Yii `1.1.x`
-- `perfbase/php-sdk` `^1.9`
+- `perfbase/php-sdk` `^1.11`
 - The native Perfbase PHP extension available to the target PHP runtime
 
 On PHP 8.5+, Yii 1.1.32 itself still uses casts that PHP reports as `E_DEPRECATED`
@@ -192,15 +192,18 @@ with placeholders in place of the trace; the package switches
 ## Feature Flags
 
 `flags` is passed to the Perfbase extension. The default,
-`FeatureFlags::DefaultFlags`, enables everything except per-function CPU time and
-memory allocation tracking. `0` (`FeatureFlags::AllFlags`) enables every feature
-except the opt-in flags `UsePreciseClock` and `TrackCpuTime`.
+`FeatureFlags::DefaultFlags`, enables everything except per-function CPU time,
+memory allocation tracking and the list of running programs
+(`TrackProcessList`, which can hold what was typed on their command lines).
+`TrackHost`, a description of the server, is on. `0` (`FeatureFlags::AllFlags`)
+enables every feature except the opt-in flags `UsePreciseClock`, `TrackCpuTime`
+and `TrackProcessList`.
 
 Available flags (combine with `|`): `UsePreciseClock`, `TrackCpuTime`,
 `TrackMemoryAllocation`, `TrackExceptions`, `TrackFileCompilation`, `TrackPdo`,
 `TrackMongodb`, `TrackElasticsearch`, `TrackCaches`, `TrackHttp`, `TrackMail`,
 `TrackFileOperations`, `TrackProc`, `TrackProcessList`, `TrackErrors`,
-`TrackMagicMethods`, `TrackOpcache`, `TrackStreams` (PHP 8.6+).
+`TrackMagicMethods`, `TrackOpcache`, `TrackStreams` (PHP 8.6+), `TrackHost`.
 
 ```php
 'flags' => \Perfbase\SDK\FeatureFlags::DefaultFlags | \Perfbase\SDK\FeatureFlags::TrackCpuTime,
