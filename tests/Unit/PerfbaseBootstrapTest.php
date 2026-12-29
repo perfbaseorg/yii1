@@ -68,7 +68,7 @@ class PerfbaseBootstrapTest extends TestCase
         $app->onEndRequest(new \CEvent($app));
 
         self::assertSame(['cli'], $client->startedSpans);
-        self::assertSame('console failed', $client->attributes['exception']);
+        self::assertSame('ErrorException', $client->attributes['exception']);
         self::assertSame('1', $client->attributes['exit_code']);
     }
 

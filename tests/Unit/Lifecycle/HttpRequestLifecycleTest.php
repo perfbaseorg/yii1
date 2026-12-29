@@ -147,7 +147,7 @@ class HttpRequestLifecycleTest extends TestCase
         $lifecycle->setException(new \RuntimeException('boom'));
         $lifecycle->stopProfiling();
 
-        self::assertSame('boom', $client->attributes['exception']);
+        self::assertSame('RuntimeException', $client->attributes['exception']);
     }
 
     public function test_route_falls_back_to_request_path(): void

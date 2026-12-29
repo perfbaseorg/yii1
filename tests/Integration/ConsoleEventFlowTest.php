@@ -63,7 +63,7 @@ class ConsoleEventFlowTest extends TestCase
         $app->onException(new \CExceptionEvent($app, new \CException('command failed')));
         $app->onEndRequest(new \CEvent($app));
 
-        self::assertSame('command failed', $client->attributes['exception']);
+        self::assertSame('CException', $client->attributes['exception']);
         self::assertSame('1', $client->attributes['exit_code']);
         self::assertSame(1, $client->submitCalls);
     }
