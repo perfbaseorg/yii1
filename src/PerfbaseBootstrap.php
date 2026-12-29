@@ -80,7 +80,7 @@ class PerfbaseBootstrap
 
         try {
             $exception = $event->exception;
-            $this->activeLifecycle->setExceptionMessage((string) $exception->getMessage());
+            $this->activeLifecycle->setException($exception);
 
             if ($exception instanceof \CHttpException && $this->activeLifecycle instanceof HttpRequestLifecycle) {
                 $this->httpStatusCode = (int) $exception->statusCode;
@@ -102,7 +102,8 @@ class PerfbaseBootstrap
         }
 
         try {
-            $this->activeLifecycle->setExceptionMessage((string) $event->message);
+            // A PHP error has no exception object, and its message stays out of the trace.
+            $this->activeLifecycle->setException(new \ErrorException());
 
             if ($this->activeLifecycle instanceof HttpRequestLifecycle) {
                 $this->httpStatusCode = 500;
@@ -123,15 +124,18 @@ class PerfbaseBootstrap
             return;
         }
 
-        try {
-            if ($this->activeLifecycle instanceof HttpRequestLifecycle) {
-                $statusCode = $this->resolveHttpStatusCode();
-                $this->activeLifecycle->setResponseStatusCode($statusCode);
-            } elseif ($this->activeLifecycle instanceof ConsoleCommandLifecycle || $this->activeLifecycle instanceof CronCommandLifecycle) {
-                $this->activeLifecycle->setExitCode($this->consoleFailure ? 1 : 0);
-            }
+        $lifecycle = $this->activeLifecycle;
 
-            $this->activeLifecycle->stopProfiling();
+        try {
+            try {
+                if ($lifecycle instanceof HttpRequestLifecycle) {
+                    $lifecycle->setResponseStatusCode($this->resolveHttpStatusCode());
+                } elseif ($lifecycle instanceof ConsoleCommandLifecycle || $lifecycle instanceof CronCommandLifecycle) {
+                    $lifecycle->setExitCode($this->consoleFailure ? 1 : 0);
+                }
+            } finally {
+                $lifecycle->stopProfiling();
+            }
         } catch (\Throwable $throwable) {
             $this->component->getErrorHandler()->handle($throwable, 'yii1_end_request');
         } finally {

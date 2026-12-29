@@ -138,7 +138,7 @@ Available flags (combine with `|`): `UsePreciseClock`, `TrackCpuTime`,
 HTTP profiling is attached through Yii 1.1 application events:
 
 - `onBeginRequest` starts the HTTP lifecycle
-- `onException` and `onError` attach exception context
+- `onException` and `onError` record the exception class (see `exception` below)
 - `onEndRequest` finalizes and submits
 
 Attributes include:
@@ -155,6 +155,7 @@ Attributes include:
 - `environment`
 - `app_version`
 - `php_version`
+- `exception` when something failed: the class name only (`ErrorException` for a PHP error), never the message
 
 Behavior details:
 
@@ -187,7 +188,7 @@ https://example.com/ajax.php?method=example&token=REDACTED
 Console profiling also uses application lifecycle hooks:
 
 - `onBeginRequest` resolves the console command from `$_SERVER['argv']`
-- `onException` and `onError` mark failures
+- `onException` and `onError` mark failures and record the exception class, never the message
 - `onEndRequest` finalizes and submits
 
 Console behavior:
@@ -239,6 +240,7 @@ The adapter is designed to fail open:
 - if SDK construction fails, profiling becomes a no-op
 - if the extension is unavailable, profiling becomes a no-op
 - if submission fails, or the SDK throws while submitting, the application continues
+- a trace that could not be sent is discarded, so it never ends up in the next one
 
 Error mode behavior:
 

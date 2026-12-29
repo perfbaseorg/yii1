@@ -47,7 +47,7 @@ class WebEventFlowTest extends TestCase
         $app->onException(new \CExceptionEvent($app, new \CHttpException(404, 'missing')));
         $app->onEndRequest(new \CEvent($app));
 
-        self::assertSame('missing', $client->attributes['exception']);
+        self::assertSame('CHttpException', $client->attributes['exception']);
         self::assertSame('404', $client->attributes['http_status_code']);
         self::assertSame(0, $client->submitCalls);
         self::assertSame(1, $client->resetCalls);
@@ -63,7 +63,7 @@ class WebEventFlowTest extends TestCase
         $app->onError(new \CErrorEvent($app, (string) E_WARNING, 'boom', __FILE__, __LINE__));
         $app->onEndRequest(new \CEvent($app));
 
-        self::assertSame('boom', $client->attributes['exception']);
+        self::assertSame('ErrorException', $client->attributes['exception']);
         self::assertSame('500', $client->attributes['http_status_code']);
         self::assertSame(1, $client->submitCalls);
         self::assertSame(0, $client->resetCalls);

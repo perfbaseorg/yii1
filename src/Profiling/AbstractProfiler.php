@@ -27,6 +27,14 @@ abstract class AbstractProfiler
     private bool $started = false;
 
     /**
+     * The profiler that owns the running trace. The extension holds one trace
+     * per process, so only one profiler at a time may stop, send or reset it.
+     *
+     * @var \WeakReference<self>|null
+     */
+    private static ?\WeakReference $owner = null;
+
+    /**
      * @param array<string, mixed> $config
      */
     public function __construct(
@@ -47,9 +55,12 @@ abstract class AbstractProfiler
 
     public function startProfiling(): void
     {
-        if ($this->started) {
+        // A profiler nested in a running one is part of that trace.
+        if ($this->started || (self::$owner !== null && self::$owner->get() !== null)) {
             return;
         }
+
+        $spanStarted = false;
 
         try {
             $this->client = $this->clientProvider->getClient();
@@ -65,11 +76,16 @@ abstract class AbstractProfiler
                 return;
             }
 
+            $spanStarted = true;
             $this->client->startTraceSpan($this->spanName);
             $this->setDefaultAttributes();
             $this->started = true;
+            self::$owner = \WeakReference::create($this);
         } catch (\Throwable $throwable) {
             $this->started = false;
+            if ($spanStarted) {
+                $this->discardTrace();
+            }
             $this->errorHandler->handle($throwable, 'start_profiling');
         }
     }
@@ -80,6 +96,9 @@ abstract class AbstractProfiler
         if (!$this->started || $client === null) {
             return;
         }
+
+        // The SDK resets by itself after a successful upload.
+        $sent = false;
 
         try {
             try {
@@ -97,12 +116,12 @@ abstract class AbstractProfiler
             }
 
             if (!$this->shouldSubmitTrace()) {
-                $client->reset();
                 return;
             }
 
             $result = $client->submitTrace();
-            if (!$result->isSuccess()) {
+            $sent = $result->isSuccess();
+            if (!$sent) {
                 $this->errorHandler->handle(
                     new \RuntimeException(sprintf(
                         'Trace submission failed (%s): %s',
@@ -116,6 +135,28 @@ abstract class AbstractProfiler
             $this->errorHandler->handle($throwable, 'stop_profiling');
         } finally {
             $this->started = false;
+            $this->attributes = [];
+            self::$owner = null;
+            if (!$sent) {
+                $this->discardTrace();
+            }
+        }
+    }
+
+    /**
+     * Drops whatever the extension still holds, so that nothing of this run
+     * ends up in the next trace.
+     */
+    private function discardTrace(): void
+    {
+        if ($this->client === null) {
+            return;
+        }
+
+        try {
+            $this->client->reset();
+        } catch (\Throwable $throwable) {
+            $this->errorHandler->handle($throwable, 'reset_trace');
         }
     }
 
@@ -134,14 +175,14 @@ abstract class AbstractProfiler
         }
     }
 
-    public function setExceptionMessage(string $message): void
-    {
-        $this->setAttribute('exception', $message);
-    }
-
+    /**
+     * Records the class name only: messages can hold personal data, tokens and
+     * SQL values.
+     */
     public function setException(\Throwable $throwable): void
     {
-        $this->setExceptionMessage($throwable->getMessage());
+        // An anonymous class name carries a NUL byte and a file path.
+        $this->setAttribute('exception', explode("\0", get_class($throwable))[0]);
     }
 
     public function setExitCode(int $exitCode): void
