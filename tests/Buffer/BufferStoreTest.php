@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Perfbase\Yii1\Tests\Buffer;
 
+use Perfbase\Yii1\Buffer\FileBuffer;
 use Perfbase\Yii1\Buffer\DatabaseBuffer;
 use Perfbase\Yii1\PerfbaseCommand;
 use Perfbase\Yii1\Tests\Fixtures\BrokenCache;
@@ -224,6 +225,38 @@ class BufferStoreTest extends BufferTestCase
         }
     }
 
+    public function testServersSharingACacheEachCountTheirOwnFolder(): void
+    {
+        $this->bootMode('file');
+        $first = function (string $folder) : FileBuffer {
+            return new FileBuffer(['mode' => 'file', 'path' => $folder, 'max_megabytes' => 1]);
+        };
+        $full = $first($this->directory . '/first');
+        $full->store(str_repeat('x', 1000000), '1.0.0', 1);
+        $full->renewCachedBytes();
+
+        $other = $first($this->directory . '/second');
+        $other->store(str_repeat('y', 100000), '1.0.0', 1);
+        self::assertSame(1, $other->count(), 'The other folder must not fill this one.');
+
+        // Servers usually have the same path, so the host name has to tell them apart.
+        $elsewhere = function (string $folder) : FileBuffer {
+            return new class (['mode' => 'file', 'path' => $folder, 'max_megabytes' => 1]) extends FileBuffer {
+                protected function host(): string
+                {
+                    return 'another-server';
+                }
+            };
+        };
+        // This server counted its empty folder; then another one, at the same path, counts a full one.
+        $full->clear();
+        $full->renewCachedBytes();
+        $full->store(str_repeat('x', 1000000), '1.0.0', 1);
+        $elsewhere($this->directory . '/first')->renewCachedBytes();
+        $full->store(str_repeat('z', 100000), '1.0.0', 1);
+        self::assertSame(2, $full->count(), 'Another server must not fill this one.');
+    }
+
     public function testDiskThatFillsUpLeavesNoPartOfATrace(): void
     {
         $this->boot(['mode' => 'file']);
@@ -234,6 +267,8 @@ class BufferStoreTest extends BufferTestCase
         self::assertSame(0, $buffer->count());
         self::assertSame([], glob($this->directory . '/runtime/perfbase/*.tmp'));
         self::assertCount(1, $this->logs());
+        // The package's own message reaches the log, not only its class.
+        self::assertStringContainsString('Short write', implode('', $this->logs()));
     }
 
     /** Set PERFBASE_TEST_TINY_DIR to a folder on a very small file system. */

@@ -208,12 +208,8 @@ class Sender
 
         $write('PBB1');
         foreach ($traces as $i => $trace) {
-            $header = (string) json_encode([
-                'id' => $trace['id'],
-                'w' => $trace['w'],
-                'v' => $trace['v'],
-                't' => $trace['t'],
-            ]);
+            // Checked when the trace was claimed, so there is one.
+            $header = (string) TraceBuffer::header($trace);
             $write(pack('N', strlen($header)) . $header . pack('N', strlen($trace['payload'])));
             $write($trace['payload']);
             unset($traces[$i]['payload'], $trace);
