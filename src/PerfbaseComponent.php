@@ -122,6 +122,15 @@ class PerfbaseComponent extends \CApplicationComponent
         return TraceBuffer::make($this->getConfig(), $this->getErrorHandler());
     }
 
+    /**
+     * @internal For `perfbase show`.
+     * @param array<int, string> $args
+     */
+    public function asOwnRun(\CConsoleCommandRunner $runner, array $args): int
+    {
+        return $this->getBootstrapper()->asOwnRun($runner, $args);
+    }
+
     public function createSender(TraceBuffer $buffer): Sender
     {
         $config = $this->getClientProvider()->createSdkConfig();

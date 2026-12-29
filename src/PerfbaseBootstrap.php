@@ -64,11 +64,7 @@ class PerfbaseBootstrap
                 if ($this->isOwnCommand($app, $command)) {
                     return;
                 }
-                if ($this->isCronCommand($command)) {
-                    $this->activeLifecycle = new CronCommandLifecycle($command, $this->component);
-                } else {
-                    $this->activeLifecycle = new ConsoleCommandLifecycle($command, $this->component);
-                }
+                $this->activeLifecycle = $this->consoleLifecycle($command);
             } else {
                 return;
             }
@@ -155,6 +151,55 @@ class PerfbaseBootstrap
     }
 
     /**
+     * Run a console command as a run of its own, for `perfbase show`.
+     *
+     * @param array<int, string> $args The command's name and arguments
+     * @return int The command's status
+     */
+    public function asOwnRun(\CConsoleCommandRunner $runner, array $args): int
+    {
+        // Run from here, so that the trace holds no code of `perfbase show` around the command.
+        $line = array_merge([(string) $runner->getScriptName()], $args);
+
+        $app = \Yii::app();
+        $command = $this->commandName($args);
+        if (!$app instanceof \CConsoleApplication || $this->isOwnCommand($app, $command)) {
+            return (int) $runner->run($line);
+        }
+
+        $outer = $this->activeLifecycle;
+        $this->consoleFailure = false;
+        $this->activeLifecycle = $this->consoleLifecycle($command);
+
+        try {
+            $this->activeLifecycle->startProfiling();
+
+            return (int) $runner->run($line);
+        } catch (\Throwable $e) {
+            $this->consoleFailure = true;
+            $this->activeLifecycle->setException($e);
+            throw $e;
+        } finally {
+            $this->activeLifecycle->setExitCode($this->consoleFailure ? 1 : 0);
+            $this->activeLifecycle->stopProfiling();
+            $this->activeLifecycle = $outer;
+            $this->consoleFailure = false;
+        }
+    }
+
+    /**
+     * @return ConsoleCommandLifecycle|CronCommandLifecycle
+     */
+    private function consoleLifecycle(string $command): AbstractProfiler
+    {
+        if ($this->isCronCommand($command)) {
+            return new CronCommandLifecycle($command, $this->component);
+        }
+
+        return new ConsoleCommandLifecycle($command, $this->component);
+    }
+
+    /**
      * `yiic perfbase sync` and `perfbase clear`, and the alias `perfbase` for
      * the package's folder, so that `yiic migrate` finds the migration.
      */
@@ -211,8 +256,16 @@ class PerfbaseBootstrap
             return 'unknown';
         }
 
+        return $this->commandName(array_slice($argv, 1));
+    }
+
+    /**
+     * @param array<mixed> $args
+     */
+    private function commandName(array $args): string
+    {
         $parts = [];
-        foreach (array_slice($argv, 1) as $arg) {
+        foreach ($args as $arg) {
             if (!is_string($arg) || $arg === '' || strncmp($arg, '-', 1) === 0) {
                 continue;
             }

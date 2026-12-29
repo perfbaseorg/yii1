@@ -102,6 +102,14 @@ class DatabaseBuffer extends TraceBuffer
         return (int) $this->db()->createCommand('SELECT SUM(size) FROM ' . $this->table())->queryScalar();
     }
 
+    public function newest(): ?string
+    {
+        $rows = $this->query('SELECT payload FROM ' . $this->table() . ' ORDER BY created_at DESC, id DESC LIMIT 1', []);
+        $payload = $rows === [] ? false : base64_decode((string) $rows[0]['payload'], true);
+
+        return $payload === false ? null : $payload;
+    }
+
     public function claim(string $token): ?array
     {
         $now = time();

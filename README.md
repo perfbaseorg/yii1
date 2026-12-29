@@ -167,6 +167,7 @@ Use whatever file your application starts `yiic` with.
 
 - `yiic perfbase sync --dryRun` shows how much is waiting, and where.
 - `yiic perfbase clear` deletes what is waiting. It asks first; `--force` does not, and without an answer nothing is deleted.
+- `yiic perfbase show` prints the newest waiting trace. See [Show what is sent](#show-what-is-sent).
 - With `file`, only the owner can read the folder, so run cron as the same user as your app. Each server has its own folder and needs its own cron entry.
 - With `file`, the web and console applications must use the same folder. That is so when they share `basePath` and `runtimePath`; otherwise set `sending.file.path` (a path or a path alias) in both.
 - The folder must not be served by your web server. `protected/` should not be in any case; the package also writes a `.htaccess` there for Apache.
@@ -189,12 +190,23 @@ If a statement fails, Yii itself also logs it (category `system.db.CDbCommand`),
 with placeholders in place of the trace; the package switches
 `enableParamLogging` off while it stores.
 
+## Show what is sent
+
+`yiic perfbase show` prints a trace in readable form and sends nothing: its attributes, calls, queries, messages and server details.
+
+```bash
+php protected/yiic.php perfbase show --run="orders import --limit=5"   # run a command and print its trace
+php protected/yiic.php perfbase show   # the newest trace that waits (database or file)
+```
+
+`--run` really runs the command. It ignores the sample rate, but not your `include` and `exclude` lists. It needs an extension that has `perfbase_decode()`.
+
 ## Feature Flags
 
 `flags` is passed to the Perfbase extension. The default,
 `FeatureFlags::DefaultFlags`, enables everything except per-function CPU time,
 memory allocation tracking and the list of running programs
-(`TrackProcessList`, which can hold what was typed on their command lines).
+(`TrackProcessList`).
 `TrackHost`, a description of the server, is on. `0` (`FeatureFlags::AllFlags`)
 enables every feature except the opt-in flags `UsePreciseClock`, `TrackCpuTime`
 and `TrackProcessList`.
