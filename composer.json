@@ -24,7 +24,7 @@
   ],
   "require": {
     "php": ">=7.4 <8.7",
-    "perfbase/php-sdk": "^1.9",
+    "perfbase/php-sdk": "^1.10",
     "yiisoft/yii": "^1.1"
   },
   "require-dev": {
