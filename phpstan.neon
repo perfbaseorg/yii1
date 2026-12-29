@@ -4,6 +4,8 @@ parameters:
         - src
         - tests
         - migrations
+    scanFiles:
+        - vendor/perfbase/php-sdk/perfbase_extension_stubs.php
     scanDirectories:
         - vendor/yiisoft/yii/framework
     parallel:
